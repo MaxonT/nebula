@@ -3,19 +3,21 @@ import path from 'path';
 import {
   ensureFileExists,
   exitWithError,
-  findWorkspaceRoot,
   getPackageVersion,
   httpRequest,
   normalizeServerUrl,
   omitFlags,
   parseFlags,
-  readJson,
   readNebulaConfig,
   sleep,
   tryOpenUrl,
   writeNebulaConfig,
 } from './utils';
-import { buildMiniAppArtifacts, UserMiniAppConfig } from './miniapp';
+import {
+  buildMiniAppArtifacts,
+  findMiniappWorkspaceRoot,
+  readMiniAppConfig,
+} from './miniapp';
 
 async function ensureAuthenticatedSession(
   serverUrl: string,
@@ -194,7 +196,7 @@ async function zipDirectory(
 
 export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
   const projectRoot = process.cwd();
-  const workspaceRoot = findWorkspaceRoot(projectRoot);
+  const workspaceRoot = findMiniappWorkspaceRoot(projectRoot);
   const flags = parseFlags(extraArgs);
   const config = readNebulaConfig();
   const serverUrl = flags.server
@@ -212,10 +214,7 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
     `[nebula] Authenticated as ${currentUser.displayName} <${currentUser.email}>`,
   );
 
-  const appJsonPath = path.join(projectRoot, 'app.json');
-  ensureFileExists(appJsonPath);
-
-  const appConfig = readJson<UserMiniAppConfig>(appJsonPath);
+  const appConfig = readMiniAppConfig(projectRoot);
   const buildArgs = omitFlags(extraArgs, [
     'server',
     'bundle',

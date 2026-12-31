@@ -24,12 +24,12 @@ export function ensureFileExists(filePath: string): void {
   }
 }
 
-export function readJson<T>(filePath: string): T {
+export function readJson<T>(filePath: string, fail = exitWithError): T {
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    exitWithError(`Failed to parse ${filePath}: ${message}`);
+    return fail(`Failed to parse ${filePath}: ${message}`);
   }
 }
 
@@ -42,7 +42,11 @@ export function writeFileIfChanged(filePath: string, contents: string): void {
   }
 }
 
-export function resolveBin(binName: string, cwd: string): string {
+export function resolveBin(
+  binName: string,
+  cwd: string,
+  fail = exitWithError,
+): string {
   const extensions = process.platform === 'win32' ? ['.cmd', '.exe', ''] : [''];
   let currentDir = cwd;
 
@@ -66,10 +70,10 @@ export function resolveBin(binName: string, cwd: string): string {
     currentDir = parentDir;
   }
 
-  exitWithError(`Unable to find "${binName}" from ${cwd}`);
+  return fail(`Unable to find "${binName}" from ${cwd}`);
 }
 
-export function findWorkspaceRoot(startDir: string): string {
+export function findWorkspaceRoot(startDir: string, fail = exitWithError): string {
   let currentDir = startDir;
 
   while (true) {
@@ -77,7 +81,7 @@ export function findWorkspaceRoot(startDir: string): string {
     if (fs.existsSync(packageJsonPath)) {
       const packageJson = readJson<{
         workspaces?: string[] | Record<string, unknown>;
-      }>(packageJsonPath);
+      }>(packageJsonPath, fail);
       if (packageJson.workspaces) {
         return currentDir;
       }
@@ -90,7 +94,7 @@ export function findWorkspaceRoot(startDir: string): string {
     currentDir = parentDir;
   }
 
-  exitWithError(`Unable to locate workspace root from ${startDir}`);
+  return fail(`Unable to locate workspace root from ${startDir}`);
 }
 
 export function parseFlags(args: string[]): Record<string, string> {
