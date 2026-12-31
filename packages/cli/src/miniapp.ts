@@ -71,6 +71,12 @@ export type BuiltMiniAppArtifacts = {
 
 type RunnerPlatform = 'ios' | 'android';
 
+function miniappError(message: string, fix: string, doc: string): never {
+  return exitWithError(
+    `${message}\n${fix}\nhttps://nebula.hector.im/docs/miniapp/${doc}`,
+  );
+}
+
 function registerTypeScriptRequire(): void {
   const globalKey = '__nebulaTsRequireRegistered';
   if ((globalThis as Record<string, unknown>)[globalKey]) {
@@ -197,8 +203,10 @@ function resolveDevRunnerRoot(startDir: string): string {
     currentDir = parentDir;
   }
 
-  exitWithError(
-    'Unable to locate @nebula-rn/dev-runner. Install it or use `nebula miniapp dev --no-runner`.',
+  miniappError(
+    'Unable to locate the Dev Runner.',
+    'Install @nebula-rn/dev-runner or use `nebula miniapp dev --no-runner`.',
+    'dev-runner',
   );
 }
 
@@ -289,7 +297,11 @@ function resolvePageModuleFile(projectRoot: string, pageId: string): string {
       return filePath;
     }
   }
-  exitWithError(`Missing page entry for "${pageId}" in ${pageDir}`);
+  miniappError(
+    `Missing page entry for "${pageId}" in ${pageDir}.`,
+    'Add an index.tsx, index.ts, index.jsx, or index.js file to that directory.',
+    'directory-structure',
+  );
 }
 
 function readPageConfig(projectRoot: string, pageId: string): UserPageConfig {
@@ -301,59 +313,90 @@ function readPageConfig(projectRoot: string, pageId: string): UserPageConfig {
     pageId,
     'page.config.ts',
   );
-  ensureFileExists(pageConfigPath);
+  if (!fs.existsSync(pageConfigPath)) {
+    miniappError(
+      `Missing page configuration: ${pageConfigPath}.`,
+      'Add a page.config.ts file for this page.',
+      'configuration',
+    );
+  }
+  let pageConfigModule:
+    | UserPageConfig
+    | { default?: UserPageConfig; pageConfig?: UserPageConfig };
   try {
     const resolvedPath = require.resolve(pageConfigPath);
     delete require.cache[resolvedPath];
-    const pageConfigModule = require(resolvedPath) as
-      | UserPageConfig
-      | { default?: UserPageConfig; pageConfig?: UserPageConfig };
-    let pageConfig: UserPageConfig | null = null;
-
-    if (
-      typeof pageConfigModule === 'object' &&
-      pageConfigModule !== null &&
-      ('default' in pageConfigModule || 'pageConfig' in pageConfigModule)
-    ) {
-      pageConfig =
-        pageConfigModule.default ?? pageConfigModule.pageConfig ?? null;
-    } else if (
-      typeof pageConfigModule === 'object' &&
-      pageConfigModule !== null
-    ) {
-      pageConfig = pageConfigModule as UserPageConfig;
-    }
-
-    if (!pageConfig || typeof pageConfig !== 'object') {
-      exitWithError(`Invalid page config export in ${pageConfigPath}`);
-    }
-
-    return pageConfig;
+    pageConfigModule = require(resolvedPath);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    exitWithError(`Failed to load ${pageConfigPath}: ${message}`);
+    miniappError(
+      `Failed to load ${pageConfigPath}: ${message}`,
+      'Fix the page configuration and its imports.',
+      'configuration',
+    );
   }
+  let pageConfig: UserPageConfig | null = null;
+
+  if (
+    typeof pageConfigModule === 'object' &&
+    pageConfigModule !== null &&
+    ('default' in pageConfigModule || 'pageConfig' in pageConfigModule)
+  ) {
+    pageConfig =
+      pageConfigModule.default ?? pageConfigModule.pageConfig ?? null;
+  } else if (
+    typeof pageConfigModule === 'object' &&
+    pageConfigModule !== null
+  ) {
+    pageConfig = pageConfigModule as UserPageConfig;
+  }
+
+  if (!pageConfig || typeof pageConfig !== 'object') {
+    miniappError(
+      `Invalid page config export in ${pageConfigPath}.`,
+      'Export a page configuration object.',
+      'configuration',
+    );
+  }
+
+  return pageConfig;
 }
 
 function validateMiniAppConfig(appConfig: UserMiniAppConfig): void {
   if (!appConfig || typeof appConfig !== 'object') {
-    exitWithError('app.json must export a JSON object');
+    miniappError(
+      'app.json must contain a JSON object.',
+      'Replace its contents with a configuration object.',
+      'configuration',
+    );
   }
   if (!appConfig.appId || typeof appConfig.appId !== 'string') {
-    exitWithError('app.json must contain a string "appId"');
+    miniappError(
+      'app.json must contain a string "appId".',
+      'Add a non-empty string "appId" to app.json.',
+      'configuration',
+    );
   }
   if (
     !appConfig.pages ||
     (typeof appConfig.pages !== 'object' && !Array.isArray(appConfig.pages))
   ) {
-    exitWithError('app.json must contain a "pages" array or object');
+    miniappError(
+      'app.json must contain a "pages" array or object.',
+      'Add a pages array or object to app.json.',
+      'configuration',
+    );
   }
   if (
     appConfig.updateStrategy &&
     appConfig.updateStrategy !== 'auto' &&
     appConfig.updateStrategy !== 'manual'
   ) {
-    exitWithError('app.json updateStrategy must be either "auto" or "manual"');
+    miniappError(
+      'app.json updateStrategy must be either "auto" or "manual".',
+      'Set updateStrategy to "auto" or "manual".',
+      'configuration',
+    );
   }
 }
 
@@ -413,8 +456,10 @@ function buildRuntimeManifest(
     appConfig.entryPagePath || appConfig.pages[0] || '/',
   );
   if (!pages[entryPagePath]) {
-    exitWithError(
-      `entryPagePath "${entryPagePath}" does not match any configured page`,
+    miniappError(
+      `entryPagePath "${entryPagePath}" does not match any configured page.`,
+      'Set entryPagePath to the route of a configured page.',
+      'configuration',
     );
   }
   pages['/'] = pages[entryPagePath];
@@ -643,12 +688,28 @@ export async function runMiniApp(
   const appJsonPath = path.join(projectRoot, 'app.json');
   const packageJsonPath = path.join(projectRoot, 'package.json');
 
-  ensureFileExists(appJsonPath);
+  if (!fs.existsSync(appJsonPath)) {
+    miniappError(
+      `Missing configuration: ${appJsonPath}.`,
+      'Add an app.json file to the miniapp root.',
+      'configuration',
+    );
+  }
   ensureFileExists(packageJsonPath);
 
-  const appConfig = JSON.parse(
-    fs.readFileSync(appJsonPath, 'utf8'),
-  ) as UserMiniAppConfig;
+  let appConfig: UserMiniAppConfig;
+  try {
+    appConfig = JSON.parse(
+      fs.readFileSync(appJsonPath, 'utf8'),
+    ) as UserMiniAppConfig;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    miniappError(
+      `Failed to read ${appJsonPath}: ${message}`,
+      'Fix the JSON in app.json.',
+      'configuration',
+    );
+  }
   const generatedFiles = generateMiniAppFiles(
     projectRoot,
     workspaceRoot,
@@ -700,7 +761,9 @@ export async function runMiniApp(
     return;
   }
 
-  exitWithError(
-    `Unsupported miniapp action "${action}". Use "dev" / "build" / "upload".`,
+  miniappError(
+    `Unsupported miniapp action "${action}".`,
+    'Use "dev", "build", or "upload".',
+    'development',
   );
 }
