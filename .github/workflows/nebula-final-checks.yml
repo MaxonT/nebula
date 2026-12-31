@@ -1,0 +1,20 @@
+name: Miniapp revised checks
+on:
+  push:
+    branches: ['tmp/ci-*']
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm test -- --runInBand packages/cli/__tests__/miniapp.test.ts
+      - run: npm test -- --runInBand
+      - run: npm run lint
+        continue-on-error: true
+      - run: npx eslint packages/cli/src/miniapp.ts packages/cli/src/platform.ts packages/cli/src/utils.ts packages/cli/__tests__/miniapp.test.ts
+      - run: npx nx run-many --target=build
