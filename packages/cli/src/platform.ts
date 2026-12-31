@@ -1,21 +1,63 @@
 import fs from 'fs';
 import path from 'path';
 import {
-  ensureFileExists,
   exitWithError,
-  findWorkspaceRoot,
   getPackageVersion,
   httpRequest,
   normalizeServerUrl,
   omitFlags,
   parseFlags,
-  readJson,
   readNebulaConfig,
   sleep,
   tryOpenUrl,
   writeNebulaConfig,
 } from './utils';
-import { buildMiniAppArtifacts, UserMiniAppConfig } from './miniapp';
+import {
+  buildMiniAppArtifacts,
+  findMiniappWorkspaceRoot,
+  readMiniAppConfig,
+} from './miniapp';
+
+function uploadError(message: string, fix: string): never {
+  return exitWithError(
+    `${message}\n${fix}\nhttps://nebula.hector.im/docs/miniapp/development`,
+  );
+}
+
+async function uploadFetch(
+  input: string,
+  init: RequestInit,
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(input, init);
+  } catch (error) {
+    const message = (
+      error instanceof Error ? error.message : String(error)
+    ).split('\n')[0];
+    return uploadError(
+      `Could not contact the server: ${message}`,
+      'Check the server URL and network connection, then retry.',
+    );
+  }
+  if (!response.ok && response.status !== 401 && response.status !== 403) {
+    const detail = (await response.text()).split('\n')[0];
+    return uploadError(
+      `Server request failed (status ${response.status})${detail ? `: ${detail}` : '.'}`,
+      'Check the server response and configuration, then retry.',
+    );
+  }
+  return response;
+}
+
+function ensureUploadArtifact(filePath: string): void {
+  if (!fs.existsSync(filePath)) {
+    uploadError(
+      `Missing build artifact: ${filePath}.`,
+      'Check the miniapp build output and rebuild before uploading.',
+    );
+  }
+}
 
 async function ensureAuthenticatedSession(
   serverUrl: string,
@@ -25,12 +67,15 @@ async function ensureAuthenticatedSession(
   email: string;
   displayName: string;
 }> {
-  const response = await fetch(`${serverUrl.replace(/\/$/, '')}/auth/me`, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
+  const response = await uploadFetch(
+    `${serverUrl.replace(/\/$/, '')}/auth/me`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      method: 'GET',
     },
-    method: 'GET',
-  });
+  );
 
   if (response.status === 401 || response.status === 403) {
     const currentConfig = readNebulaConfig();
@@ -40,14 +85,7 @@ async function ensureAuthenticatedSession(
       user: undefined,
     });
     exitWithError(
-      'Saved CLI login is no longer valid. Please run `nebula auth login` again.',
-    );
-  }
-
-  if (!response.ok) {
-    const text = await response.text();
-    exitWithError(
-      text || `Failed to validate CLI login (status ${response.status})`,
+      'Saved CLI login is no longer valid. Please run `nebula auth login` again.\nhttps://nebula.hector.im/docs/miniapp/development',
     );
   }
 
@@ -194,7 +232,7 @@ async function zipDirectory(
 
 export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
   const projectRoot = process.cwd();
-  const workspaceRoot = findWorkspaceRoot(projectRoot);
+  const workspaceRoot = findMiniappWorkspaceRoot(projectRoot);
   const flags = parseFlags(extraArgs);
   const config = readNebulaConfig();
   const serverUrl = flags.server
@@ -203,7 +241,7 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
   const accessToken = config.accessToken;
   if (!serverUrl || !accessToken) {
     exitWithError(
-      'Please configure a server and login first: nebula config server <url> && nebula auth login',
+      'Please configure a server and login first: nebula config server <url> && nebula auth login\nhttps://nebula.hector.im/docs/miniapp/development',
     );
   }
 
@@ -212,10 +250,7 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
     `[nebula] Authenticated as ${currentUser.displayName} <${currentUser.email}>`,
   );
 
-  const appJsonPath = path.join(projectRoot, 'app.json');
-  ensureFileExists(appJsonPath);
-
-  const appConfig = readJson<UserMiniAppConfig>(appJsonPath);
+  const appConfig = readMiniAppConfig(projectRoot);
   const buildArgs = omitFlags(extraArgs, [
     'server',
     'bundle',
@@ -240,17 +275,17 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
   const iosAssetsDir = builtArtifacts.iosAssetsDir;
   const androidAssetsDir = builtArtifacts.androidAssetsDir;
 
-  ensureFileExists(iosBundlePath);
-  ensureFileExists(androidBundlePath);
-  ensureFileExists(manifestPath);
+  ensureUploadArtifact(iosBundlePath);
+  ensureUploadArtifact(androidBundlePath);
+  ensureUploadArtifact(manifestPath);
 
   const buildDir = path.join(projectRoot, 'build');
   const iosAssetsZipPath = path.join(buildDir, 'assets-ios.zip');
   const androidAssetsZipPath = path.join(buildDir, 'assets-android.zip');
   await zipDirectory(iosAssetsDir, iosAssetsZipPath);
   await zipDirectory(androidAssetsDir, androidAssetsZipPath);
-  ensureFileExists(iosAssetsZipPath);
-  ensureFileExists(androidAssetsZipPath);
+  ensureUploadArtifact(iosAssetsZipPath);
+  ensureUploadArtifact(androidAssetsZipPath);
 
   const version = flags.version || getPackageVersion(projectRoot);
   const changelog = flags.changelog || '';
@@ -291,12 +326,7 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
     serverUrl,
   });
 
-  const response = await httpRequest<{
-    buildNumber: number;
-    id: string;
-    status: string;
-    version: string;
-  }>(
+  const uploadResponse = await uploadFetch(
     `${serverUrl.replace(/\/$/, '')}/mini-apps/by-app-id/${appConfig.appId}/versions/upload`,
     {
       body: formData,
@@ -306,6 +336,18 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
       method: 'POST',
     },
   );
+  if (!uploadResponse.ok) {
+    uploadError(
+      `Upload rejected (status ${uploadResponse.status}).`,
+      'Check your server access and run `nebula auth login` again.',
+    );
+  }
+  const response = (await uploadResponse.json()) as {
+    buildNumber: number;
+    id: string;
+    status: string;
+    version: string;
+  };
 
   console.log(
     `[nebula] Uploaded ${appConfig.appId}@${response.version} status=${response.status}`,
