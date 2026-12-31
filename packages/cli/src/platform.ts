@@ -3,19 +3,21 @@ import path from 'path';
 import {
   ensureFileExists,
   exitWithError,
-  findWorkspaceRoot,
   getPackageVersion,
   httpRequest,
   normalizeServerUrl,
   omitFlags,
   parseFlags,
-  readJson,
   readNebulaConfig,
   sleep,
   tryOpenUrl,
   writeNebulaConfig,
 } from './utils';
-import { buildMiniAppArtifacts, UserMiniAppConfig } from './miniapp';
+import {
+  buildMiniAppArtifacts,
+  findMiniappWorkspaceRoot,
+  readMiniAppConfig,
+} from './miniapp';
 
 async function ensureAuthenticatedSession(
   serverUrl: string,
@@ -40,7 +42,7 @@ async function ensureAuthenticatedSession(
       user: undefined,
     });
     exitWithError(
-      'Saved CLI login is no longer valid. Please run `nebula auth login` again.',
+      'Saved CLI login is no longer valid. Please run `nebula auth login` again.\nhttps://nebula.hector.im/docs/miniapp/development',
     );
   }
 
@@ -194,7 +196,7 @@ async function zipDirectory(
 
 export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
   const projectRoot = process.cwd();
-  const workspaceRoot = findWorkspaceRoot(projectRoot);
+  const workspaceRoot = findMiniappWorkspaceRoot(projectRoot);
   const flags = parseFlags(extraArgs);
   const config = readNebulaConfig();
   const serverUrl = flags.server
@@ -203,7 +205,7 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
   const accessToken = config.accessToken;
   if (!serverUrl || !accessToken) {
     exitWithError(
-      'Please configure a server and login first: nebula config server <url> && nebula auth login',
+      'Please configure a server and login first: nebula config server <url> && nebula auth login\nhttps://nebula.hector.im/docs/miniapp/development',
     );
   }
 
@@ -212,10 +214,7 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
     `[nebula] Authenticated as ${currentUser.displayName} <${currentUser.email}>`,
   );
 
-  const appJsonPath = path.join(projectRoot, 'app.json');
-  ensureFileExists(appJsonPath);
-
-  const appConfig = readJson<UserMiniAppConfig>(appJsonPath);
+  const appConfig = readMiniAppConfig(projectRoot);
   const buildArgs = omitFlags(extraArgs, [
     'server',
     'bundle',
