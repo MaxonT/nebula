@@ -9,13 +9,12 @@ import {
   normalizeServerUrl,
   omitFlags,
   parseFlags,
-  readJson,
   readNebulaConfig,
   sleep,
   tryOpenUrl,
   writeNebulaConfig,
 } from './utils';
-import { buildMiniAppArtifacts, UserMiniAppConfig } from './miniapp';
+import { buildMiniAppArtifacts, readMiniAppConfig } from './miniapp';
 
 async function ensureAuthenticatedSession(
   serverUrl: string,
@@ -212,10 +211,7 @@ export async function uploadMiniApp(extraArgs: string[]): Promise<void> {
     `[nebula] Authenticated as ${currentUser.displayName} <${currentUser.email}>`,
   );
 
-  const appJsonPath = path.join(projectRoot, 'app.json');
-  ensureFileExists(appJsonPath);
-
-  const appConfig = readJson<UserMiniAppConfig>(appJsonPath);
+  const appConfig = readMiniAppConfig(projectRoot);
   const buildArgs = omitFlags(extraArgs, [
     'server',
     'bundle',
